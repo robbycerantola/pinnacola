@@ -1,6 +1,6 @@
 git clone git://git.code.sf.net/p/pinnacola/code pinnacola-code
 
-Pinnacola 0.8.5 2016(c) by Robby Cerantola                   25/04/2016
+Pinnacola 0.9.0 2027(c) by Robby Cerantola                   19/12/2026
 
 Features
 --------
@@ -24,16 +24,18 @@ Dependencies
 ------------
 
   
-  * Python 2.7
-  * Kivy 1.9.1 or later
-  * Twisted 
-  
+  * Python 3.8+ (Python 3.10–3.12 for maximum compatibility with Kivy 2.3 on all platforms)
+  * Kivy 2.3.x
+  * Twisted
+  * xclip (for linux)
+  * ffpyplayer   (to play music otherwise run with 'SDL_AUDIODRIVER=dummy python main.py' to avoid freezing on startup)
+
+
 
 Optionally
 ----------
-  
-  * Kivy-Launcer for Android platform
-  * Buildozer
+
+  * Buildozer (per creare l'APK Android)
 
 
 
@@ -41,45 +43,41 @@ Usage
 -----
 
 1) Install the dependencies listed above:
-    
-    Python:
-        
-        
-    Kivy:
-    
 
-    Twisted:
-        pip install twisted
+        pip install -r requirements.txt
 
-2) On Linux run python ./main.py
-    It can be started from console in server mode by 
-    
-        python ./main.py -- -S 
-        
-    ( note space between -- and -S to override kivy arguments handling)
-    or in console mode by 
-    
-        python ./main.py -- -C
-        
-    Open port 8123 for multiplayer !
-    
-3) On Windows 7 or later:
-    draw the main.py file to kivy.bat file in kivy directory.
+2) On Linux / macOS run:
 
-4) On Android you have to install Kivy-Launcher to run the application. 
-    You have to copy all the sources into kivy directory.
-    To start as client for now go into settings and change
-    game mode from Server to Client and then restart.   (Working on this issue.......)
-    From now on it will start in Client mode untill you change again in settings.
-    It is important to set your android device not to sleep (screen saver) when playing.
-    If your device goes to sleep, the game will not be updated. (Any help ?.....)
+        python3 ./main.py
 
-    Optionally you could compile the sources using buildozer, setting wakelock 
-    permission and wakelock flag. 
-       (show here how to do it...........)
-    
-5) On Mac OS:
-    (Someone has tried?)
+    It can be started from console in server mode by:
+
+        python3 ./main.py -- -S
+
+    (note space between -- and -S to override kivy arguments handling)
+    or in client mode by:
+
+        python3 ./main.py -- -C
+
+    Open port 8123 for multiplayer!
+
+3) On Windows 10/11:
+
+        python main.py
+        python main.py -- -S
+        python main.py -- -C
+
+4) On Android:
+    Compile the sources using Buildozer with the included buildozer.spec:
+
+        buildozer android debug
+
+    It includes INTERNET, ACCESS_NETWORK_STATE and WAKE_LOCK permissions
+    and uses Python 3, Kivy 2.3.0 and Twisted.
+
+5) On macOS:
+    Install Python 3, then run `pip install -r requirements.txt` and `python3 ./main.py`.
+    (Open port 8123 in the macOS firewall if acting as Server.)
 
 
 
@@ -87,7 +85,7 @@ How to play
 -------------
 
 Rules, see: http://it.wikipedia.org/wiki/Pinnacola
-(translator wanted.....)
+
 
 The Pinnacola is played with 2 decks of 52 cards, in opposite pairs. 
 The dealer (Server) distributes 13 or 15 cards each, the rest of the deck 
@@ -132,5 +130,6 @@ to PlayOnLoop.com for the Intro loop music;
 to my grandparents Mario and Anna, who have taught me this game when 
 I was a child.
 
+to Gemini that helped me to update the code to Kivy 2.3.0 and newer versions .
 
 
