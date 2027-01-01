@@ -4,7 +4,7 @@
 
 '''
 Pinnacola        Copyright (c) 2014 2015 2016 - 2026 2027 by Robby Cerantola
-=======================================
+=============================================================================
 
 This is a basic pinnacola cards game, using kivy, the scatter widget,
 the screenmanager widget and Twisted.
@@ -24,7 +24,7 @@ the screenmanager widget and Twisted.
 
 '''
 
-__version__ = '0.9.0'
+__version__ = '0.9.1'
 # v 0.0 deck, userinterface
 # v 0.1 simple net messages (Twisted), server only
 # v 0.2 implement screen manager
@@ -40,7 +40,9 @@ __version__ = '0.9.0'
 # v 0.8.3 android compatible, 4 players
 # v 0.8.4 raspberry compatible, internationalization
 # v 0.8.5 external kv file
-# v 0.9.0 porting a Python 3, Kivy 2.3 e Twisted UTF-8 (Linux/Windows/macOS/Android)
+# v 0.9.0 porting at Python 3, Kivy 2.3 and Twisted UTF-8 (Linux/Windows/macOS/Android)
+# v 0.9.1 simple computer player
+# v 0.9.2 cpu player cala e attacca cards
 
 import os
 import sys
@@ -426,6 +428,8 @@ class PinnacolaApp(App):
     cpu_active = False
     turn = 'Local'
     _cpu_event = None
+    draw_source = None  # None, 'deck' (max 1 carta), o 'pit' (1 o più carte)
+    drawn_count = 0     # carte pescate nel turno corrente
 
     lang = StringProperty(language)  # set default language
 
@@ -485,9 +489,11 @@ class PinnacolaApp(App):
             sm.get_screen('intro').info = "%s mode," % GAMEMODE + tr._(" waiting for connections..")
         self.playername = config.get('section1', 'name')
         SERVER = config.get('section1', 'serverip')
-        # card y position and discarded flag
+        # card y position, discarded flag and turn draw state
         self.numDiscarded = self.oldvalue = self.flag = 0
         self.oldinstance = None
+        self.draw_source = None
+        self.drawn_count = 0
 
         intromusic = int(config.get('section1', 'intromusic'))
 
@@ -528,6 +534,8 @@ class PinnacolaApp(App):
         DECKINSTANCE = self.currentDeck = Deck(self, 2)  # use 2 decks of 52 cards
 
         self.player[0] = PLAYERINSTANCE['Local']  # bind screen buttons to PLAYERINSTANCE
+        self.draw_source = None
+        self.drawn_count = 0
 
         # disposition of cards on start screen
         cy = [50, 53, 55, 60, 70, 75, 80, 85, 80, 75, 70, 60, 55, 53, 50]
@@ -626,6 +634,45 @@ class PinnacolaApp(App):
         sm.get_screen('pinnacolabackground').info = "Turno del %s..." % self.cpu_name
         self._cpu_event = Clock.schedule_once(self.cpu_draw_step, 0.8)
 
+    def find_cpu_sets(self, hand):
+        '''Trova combinazioni di 3 o 4 carte con stesso numero e seme diverso.'''
+        by_number = {}
+        for card in hand:
+            if not card or card.startswith('j') or len(card) < 3:
+                continue
+            number = card[:-2]
+            suit = card[:-1][-1]
+            suits = by_number.setdefault(number, {})
+            if suit not in suits:
+                suits[suit] = card
+        sets = []
+        for suits in by_number.values():
+            if len(suits) >= 3:
+                sets.append(list(suits.values())[:4])
+        return sets
+
+    def _find_attach_target(self, card, groups):
+        '''Restituisce (idx, new_group) se `card` può essere attaccata a un gruppo calato.'''
+        if not card:
+            return None
+        for idx, group in enumerate(groups):
+            candidate_end = list(group) + [card]
+            if self.check_if_valid(candidate_end):
+                return (idx, candidate_end)
+            candidate_start = [card] + list(group)
+            if self.check_if_valid(candidate_start):
+                return (idx, candidate_start)
+        return None
+
+    def has_cpu_stick(self, cpu):
+        '''Verifica se il Computer ha almeno una carta attaccabile alle sue calate.'''
+        if cpu is None or not cpu.down or not cpu.hand:
+            return False
+        for card in cpu.hand:
+            if self._find_attach_target(card, cpu.down) is not None:
+                return True
+        return False
+
     def cpu_draw_step(self, dt):
         '''Il Computer pesca una carta dal mazzo.'''
         self._cpu_event = None
@@ -646,7 +693,110 @@ class PinnacolaApp(App):
         screen.info = "%s pesca una carta (%d in mano)..." % (self.cpu_name, cpu.left)
         if DEBUG:
             print("CPU drew:", entry, "hand size:", cpu.left)
-        self._cpu_event = Clock.schedule_once(self.cpu_discard_step, 0.8)
+        if self.find_cpu_sets(cpu.hand):
+            self._cpu_event = Clock.schedule_once(self.cpu_drop_step, 0.8)
+        elif self.has_cpu_stick(cpu):
+            self._cpu_event = Clock.schedule_once(self.cpu_stick_step, 0.8)
+        else:
+            self._cpu_event = Clock.schedule_once(self.cpu_discard_step, 0.8)
+
+    def cpu_drop_step(self, dt):
+        '''Il Computer cala sulla tavola eventuali tris o poker di semi diversi.'''
+        self._cpu_event = None
+        if not self.cpu_active or CONNECTION or self.currentDeck is None:
+            self.turn = 'Local'
+            return
+        cpu = PLAYERINSTANCE.get(self.cpu_name)
+        screen = sm.get_screen('pinnacolabackground')
+        if cpu is None:
+            self.turn = 'Local'
+            return
+        sets = self.find_cpu_sets(cpu.hand)
+        dropped_labels = []
+        saved_sel = list(self.selcards)
+        for group in sets:
+            if not self.check_if_valid(group):
+                continue
+            for card in group:
+                cpu.deletecard(card)
+            self.syncplayer(self.cpu_name, group, len(cpu.hand))
+            # Mantiene cpu.left sincronizzato con len(cpu.hand) ai turni successivi
+            cpu._nr = None
+            dropped_labels.append(" ".join(c[:-1] for c in group))
+            if DEBUG:
+                print("CPU dropped:", group, "points:", cpu.points, "left:", cpu.left)
+        self.selcards = saved_sel
+        if not cpu.hand:
+            if dropped_labels:
+                screen.info = "%s cala %s e finisce le carte! (punti: %d)" % (
+                    self.cpu_name, ", ".join(dropped_labels), cpu.points
+                )
+            else:
+                screen.info = "%s ha finito le carte!" % self.cpu_name
+            self.turn = 'Local'
+            return
+        next_step = self.cpu_stick_step if self.has_cpu_stick(cpu) else self.cpu_discard_step
+        if dropped_labels:
+            screen.info = "%s cala: %s (punti: %d)..." % (
+                self.cpu_name, ", ".join(dropped_labels), cpu.points
+            )
+            self._cpu_event = Clock.schedule_once(next_step, 1.0)
+        else:
+            self._cpu_event = Clock.schedule_once(next_step, 0.4)
+
+    def cpu_stick_step(self, dt):
+        '''Il Computer attacca (stick) le carte compatibili alle proprie calate.'''
+        self._cpu_event = None
+        if not self.cpu_active or CONNECTION or self.currentDeck is None:
+            self.turn = 'Local'
+            return
+        cpu = PLAYERINSTANCE.get(self.cpu_name)
+        screen = sm.get_screen('pinnacolabackground')
+        if cpu is None:
+            self.turn = 'Local'
+            return
+        attached_labels = []
+        group_xs = getattr(cpu, 'group_x', [])
+        changed = True
+        while changed and cpu.hand and cpu.down:
+            changed = False
+            for card in list(cpu.hand):
+                target = self._find_attach_target(card, cpu.down)
+                if target is None:
+                    continue
+                idx, new_group = target
+                cpu.down[idx] = new_group
+                cpu.deletecard(card)
+                cpu.addpoints(card)
+                cpu._nr = None
+                if idx < len(group_xs):
+                    x = group_xs[idx]
+                else:
+                    x = cpu.positions[(idx + 1) % len(cpu.positions)]
+                y = 180 - (20 * len(new_group))
+                self.putonscreen(card, cpu.screen, 100, 100, x, y, bind_pos=False)
+                self.animation(card, cpu.screen)
+                sm.get_screen(cpu.screen).points = cpu.points
+                attached_labels.append(card[:-1])
+                changed = True
+                if DEBUG:
+                    print("CPU stuck:", card, "to group", idx, "points:", cpu.points, "left:", cpu.left)
+        if not cpu.hand:
+            if attached_labels:
+                screen.info = "%s attacca %s e finisce le carte! (punti: %d)" % (
+                    self.cpu_name, ", ".join(attached_labels), cpu.points
+                )
+            else:
+                screen.info = "%s ha finito le carte!" % self.cpu_name
+            self.turn = 'Local'
+            return
+        if attached_labels:
+            screen.info = "%s attacca: %s (punti: %d)..." % (
+                self.cpu_name, ", ".join(attached_labels), cpu.points
+            )
+            self._cpu_event = Clock.schedule_once(self.cpu_discard_step, 1.0)
+        else:
+            self._cpu_event = Clock.schedule_once(self.cpu_discard_step, 0.4)
 
     def cpu_discard_step(self, dt):
         '''Il Computer scarta una carta dalla mano nel pozzo.'''
@@ -766,24 +916,59 @@ class PinnacolaApp(App):
         root.add_widget(picture)
         self.layout_pit()
 
+    def _is_local_turn(self):
+        '''Restituisce True se il giocatore locale può eseguire mosse di turno.'''
+        return not (self.cpu_active and self.turn == self.cpu_name)
+
+    def _return_card(self, instance, target_pos):
+        '''Riporta una carta alla posizione originale quando la mossa non è consentita.'''
+        tx, ty = target_pos
+        instance.unbind(pos=self.callback_pos)
+        Animation.cancel_all(instance)
+        anim = Animation(x=tx, y=ty, rotation=0, duration=0.2, t='out_back')
+
+        def on_done(anim_obj, inst):
+            inst.pos = (tx, ty)
+            inst.rotation = 0
+            inst.bind(pos=self.callback_pos)
+            self.flag = 0
+
+        anim.bind(on_complete=on_done)
+        anim.start(instance)
+
     def showcard(self, stat=0):
         """pick a card from local or remote deck and show on table"""
-        sm.get_screen('pinnacolabackground').info = ""
+        screen = sm.get_screen('pinnacolabackground')
+        if not self._is_local_turn():
+            screen.info = "Aspetta il turno del %s!" % self.cpu_name
+            return None
+        if self.draw_source == 'deck':
+            screen.info = "Hai già pescato una carta dal mazzo in questo turno!"
+            return None
+        if self.draw_source == 'pit':
+            screen.info = "Hai già pescato dal pozzo: non puoi pescare dal mazzo!"
+            return None
+        screen.info = ""
         if GAMEMODE == "Server":
             entry = self.currentDeck.pickacard()
             if entry != "":
                 PLAYERINSTANCE['Local'].addcard(entry)
+                self.draw_source = 'deck'
+                self.drawn_count = 1
+                screen.info = "Hai pescato dal mazzo. Ora puoi calare o scartare una carta."
                 if DEBUG:
                     print('Player 0 hand:', PLAYERINSTANCE['Local'].hand)
                 return self.putonscreen(entry)
             else:
-                sm.get_screen('pinnacolabackground').info = "No more cards on Deck"
+                screen.info = "No more cards on Deck"
                 return None
         if GAMEMODE == "Client":
+            self.draw_source = 'deck'
+            self.drawn_count = 1
             self.climsg_pickacard()
             return None
 
-    def putonscreen(self, entry, screen='pinnacolabackground', xi=200, yi=200, xf=300, yf=50):
+    def putonscreen(self, entry, screen='pinnacolabackground', xi=200, yi=200, xf=300, yf=50, bind_pos=True):
         '''Show the picked card on proper screen and coordinates'''
         try:
             # load the image
@@ -796,20 +981,23 @@ class PinnacolaApp(App):
                 card=entry,
             )
 
-            def picbind(dt, picture=picture):
-                # helper function to bind on pos after an animation takes place
-                picture.bind(pos=self.callback_pos)
-
             anim = Animation(x=xf, y=yf, scale=1)
             anim.start(picture)
-            # binding to callback_pos after animation is completed
-            Clock.schedule_once(picbind, 2)
+            if bind_pos:
+                def picbind(dt, picture=picture):
+                    # helper function to bind on pos after an animation takes place
+                    picture.bind(pos=self.callback_pos)
+
+                # binding to callback_pos after animation is completed
+                Clock.schedule_once(picbind, 2)
+                picture.bind(on_touch_down=self.callback_touch)
             # add to the main field
             sm.get_screen(screen).add_widget(picture)
         except Exception:
             Logger.exception('Pictures: Unable to load card %s from atlas', entry)
             return None
-        self.selcards = []
+        if bind_pos:
+            self.selcards = []
         return picture
 
     def attach(self, player):
@@ -974,6 +1162,20 @@ class PinnacolaApp(App):
 
         # scarta una carta nel pozzo
         if value[1] > DISCARDY - 30 and value[0] > 200 and self.flag == 0 and instance.condition != 'pit':
+            screen = sm.get_screen('pinnacolabackground')
+            origin = getattr(instance, '_drag_origin', (300, 50))
+            if not self._is_local_turn():
+                self.flag = 1
+                self.unselectall()
+                screen.info = "Aspetta il turno del %s!" % self.cpu_name
+                self._return_card(instance, origin)
+                return
+            if self.draw_source is None:
+                self.flag = 1
+                self.unselectall()
+                screen.info = "Devi prima pescare una carta dal mazzo o dal pozzo!"
+                self._return_card(instance, origin)
+                return
             if DEBUG:
                 print('Discarded', card)
             self.currentDeck.put_ontable(card)  # aggiunge al pozzo
@@ -982,6 +1184,8 @@ class PinnacolaApp(App):
             instance.condition = 'pit'
             self.numDiscarded += 1
             self.flag = 1
+            self.draw_source = None
+            self.drawn_count = 0
             self.unselectall()
             # porta la carta in cima e riallinea tutte le carte del pozzo
             self.layout_pit(animate_card=card)
@@ -998,14 +1202,32 @@ class PinnacolaApp(App):
 
         # pesca una carta fuori dal pozzo
         if instance.condition == 'pit' and value[1] < 200 and self.flag == 0:
+            screen = sm.get_screen('pinnacolabackground')
+            if not self._is_local_turn():
+                self.flag = 1
+                self.unselectall()
+                screen.info = "Aspetta il turno del %s!" % self.cpu_name
+                self.layout_pit()
+                self.flag = 0
+                return
+            if self.draw_source == 'deck':
+                self.flag = 1
+                self.unselectall()
+                screen.info = "Hai già pescato dal mazzo: non puoi raccogliere dal pozzo!"
+                self.layout_pit()
+                self.flag = 0
+                return
             if DEBUG:
                 print('Picked up from pit', card)
+            self.draw_source = 'pit'
+            self.drawn_count += 1
             PLAYERINSTANCE['Local'].addcard(card)  # aggiunge al giocatore
             self.currentDeck.pick_fromtable(card)  # toglie dal pozzo
             self.numDiscarded -= 1
             self.flag = 1
             instance.condition = ''
             self.layout_pit()
+            screen.info = "Hai raccolto %d carta/e dal pozzo. Puoi prenderne altre o scartare." % self.drawn_count
             # animazione
             anim = Animation(x=300, y=50, rotation=0, scale=1, t='out_back')
             anim.start(instance)
@@ -1023,6 +1245,9 @@ class PinnacolaApp(App):
 
     def callback_touch(self, instance, touch):
         '''se la carta e toccata'''
+        if instance.collide_point(*touch.pos):
+            instance._drag_origin = tuple(instance.pos)
+            self.flag = 0
         if touch.is_double_tap:
             if DEBUG:
                 print('Double tap')
@@ -1304,11 +1529,17 @@ class PinnacolaApp(App):
             self.show_pit(card, sm.get_screen('pinnacolabackground'))
         elif msg.startswith("<DECK>"):
             card = msg[6:].strip()
+            screen = sm.get_screen('pinnacolabackground')
             if card != "":
+                self.draw_source = 'deck'
+                self.drawn_count = 1
                 PLAYERINSTANCE['Local'].addcard(card)
+                screen.info = "Hai pescato dal mazzo. Ora puoi calare o scartare una carta."
                 self.putonscreen(card)
             else:
-                sm.get_screen('pinnacolabackground').info = "No more cards."
+                self.draw_source = None
+                self.drawn_count = 0
+                screen.info = "No more cards."
         elif msg.startswith("PICKPIT "):
             # if the message is relayed from server strip the original sender off
             if "-" in msg:
@@ -1349,11 +1580,14 @@ class PinnacolaApp(App):
         player.putdown(cards)
         player._nr = int(inhand)
         x = player.positions[player.pos % len(player.positions)]
+        if not hasattr(player, 'group_x'):
+            player.group_x = []
+        player.group_x.append(x)
         player.pos += 1
         if DEBUG:
             print("X:", x)
         for i, card in enumerate(cards, start=1):
-            self.putonscreen(card, player.screen, 100, 100, x, 180 - (20 * i))
+            self.putonscreen(card, player.screen, 100, 100, x, 180 - (20 * i), bind_pos=False)
             self.animation(card, player.screen)
         scr = sm.get_screen(player.screen)
         scr.points = player.points

@@ -1,6 +1,6 @@
 git clone git://git.code.sf.net/p/pinnacola/code pinnacola-code
 
-Pinnacola 0.9.0 2027(c) by Robby Cerantola                   19/12/2026
+Pinnacola 0.9.1 2027(c) by Robby Cerantola                   19/12/2026
 
 Features
 --------
@@ -111,6 +111,7 @@ No rules checking yet.
 Graphic interface incomplete.
 Lot of debug informations
 If android goes to sleep, you loose messages from server.
+Very simple computer logic
 
 
 Future development

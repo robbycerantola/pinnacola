@@ -22,7 +22,7 @@ source.include_patterns = data/locales/*/LC_MESSAGES/*.mo,decks/*,music/*
 version = 0.9.0
 
 # Application requirements
-requirements = python3,kivy==2.3.0,twisted,zope.interface
+requirements = hostpython3==3.11.6,python3==3.11.6,kivy==2.3.0,twisted==19.7.0,zope.interface,typing-extensions
 
 # Icon of the application
 icon.filename = %(source.dir)s/pinnaicon.png
@@ -46,6 +46,13 @@ android.wakelock = True
 # Android target architectures
 android.archs = arm64-v8a, armeabi-v7a
 
+android.api = 34
+android.minapi = 21
+android.ndk = 25b
+android.accept_sdk_license = True
+android.skip_update = False
+
+
 #
 # Buildozer settings
 #
@@ -57,3 +64,5 @@ log_level = 2
 
 # Display warning if buildozer is run as root (0 = False, 1 = True)
 warn_on_root = 1
+
+
